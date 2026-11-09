@@ -1,9 +1,9 @@
 # Business Workspace — Business Requirements Document
 
-**Status:** Draft
+**Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft
 **Author:** Jared Carrano
-**Date:** 2026-06-05
-**Version:** 1.0
+**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1)
+**Version:** 1.1
 
 ---
 
@@ -137,7 +137,7 @@ Critically, the Amazon money is **held in trust** — it is a liability passing 
 ### v1 (deferred to Phase 2)
 
 - **Manual transactions.** Entering non-Plaid transactions (e.g., home-office write-offs such as internet/office space for tax purposes). Valuable for both workspaces; specced separately in Phase 2.
-- **Revenue sweep worksheet.** The "how much can I safely transfer to savings" calculation (current page 2). To be **redesigned**, not ported as-is.
+- ~~**Revenue sweep worksheet.**~~ Redesigned and brought into scope as §7 (v1.1).
 - **Tax prep / accountant handoff.** Overhead/expense summaries, Schedule-C-style categorization, year-end export for an accountant.
 - **OoT P&L / books.** Any reporting on OoT's own profitability beyond what the statement requires.
 
@@ -148,3 +148,125 @@ Critically, the Amazon money is **held in trust** — it is a liability passing 
 - **Multi-currency.** USD only.
 - **Public/multi-tenant onboarding.** Workspaces are provisioned for this single user, not opened to external sign-ups.
 - **Cross-workspace reporting.** No combined family + business views, totals, or dashboards.
+
+---
+
+## 7. v1.1 — Month-End Close & Safe-to-Transfer
+
+### 7.1 Problem
+
+Each month, after remitting to the client, the owner moves OoT's earnings from the Chase checking account (which holds the client's money) to OoT's Chase savings. The amount is guesswork today. A review of the bank history (Aug 2025 – Nov 2026) found the consequences:
+
+- Transfers happen irregularly (gaps of one to two months), so a "this month's commission minus this month's expenses" figure never matches what is actually available.
+- One transfer left checking at $1,020; a card payment two weeks later took it to $499.63, triggering the $15 Chase monthly service fee and a personal top-up. Over 15 months the fee posted **exactly** in the months the minimum daily balance fell below $2,000, and in none of the others.
+- Two remittances (#70, #71) were sent at the royalty **subtotal**, $19 more than the statement's remittance total. Nothing in the app noticed.
+- Card charges filed directly under `Billable to Client` (no sub-type) were silently dropped from statements rather than flagged.
+- KDP deposits arrive about the 29th, slipping into the next month after a weekend or a short month (2025-12-01, 2026-01-02, 2026-03-02). A calendar-month statement would therefore come out empty for February 2027 and doubled for March 2027. The legacy statements followed the deposit batches instead.
+
+### 7.2 Principle
+
+The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in the trust account, minus what belongs to the client, minus the operating floor. Because it reads the balance, it self-corrects for skipped transfers, top-ups, fees and past errors. A P&L bridge (§7.6) is shown beside it as the proof, and the two must agree to the cent. This mirrors the three-way reconciliation used in trust accounting (bank balance = book balance = client ledger). OoT's revenue is its commission (net, as an agent), never the gross deposits.
+
+### 7.3 Decisions (2026-11-09)
+
+| # | Decision |
+|---|----------|
+| D1 | **Account roles.** Checking (…5083) is the **trust** account: client funds plus the floor, nothing else. Savings (…6771) is OoT's **operating** account. The business card (…9695) is paid **from savings by autopay**, so no OoT expense is paid from the trust account. |
+| D2 | **Floor = $2,000**, configurable. This is the Chase minimum-daily-balance fee waiver as observed in the history; confirm against the current fee schedule. |
+| D3 | **Billable charges require client agreement.** A charge may be deducted from client funds only if it is in a billable sub-type the client has agreed to. Marketing spend (Amazon Ads) is OoT's own overhead; any marketing the client receives is gratis. |
+| D4 | **Variances are written off, not re-billed.** The $38 over-remitted on #70/#71 is accepted with a note; issued statements are never edited. |
+| D5 | **Owner money is categorized, never left as an uncategorized transfer.** Withdrawals to the owner are *Owner Draw*; deposits from the owner are *Owner Contribution*. Transfers between OoT's own accounts stay neutral *Transfer*. |
+
+### 7.4 Categories & Account Roles
+
+**REQ-032:** The business seed adds two reserved roots, `BIZ_OWNER_DRAW` and `BIZ_OWNER_CONTRIBUTION`, and two Overhead children, *Marketing* and *Research & Software*. Existing workspaces receive them by a one-shot, audit-first migration that also re-parents any user-created marketing category under Overhead.
+
+**REQ-033:** Business settings record each linked account's role: `trust`, `operating`, or `card`. Exactly one account is `trust`. The worksheet does not compute until a trust account is designated.
+
+### 7.5 Safe-to-Transfer Worksheet
+
+**REQ-034:** The worksheet shows, as of the last sync:
+
+```
+  Trust account balance        (available balance; current if unavailable; the lower if both)
+− Client funds held            (REQ-035)
+− Floor                        (D2)
+= Safe to transfer
+```
+
+Every line links to the transactions or statements behind it.
+
+**REQ-035:** **Client funds held** = Σ remittance totals of non-void statements not yet settled (§7.7) + the client's share of trust inflows not yet on any statement. That share is computed with the REQ-015 rule: `round(Σ payout × (1 − rate))`, minus any agreed billable charges not yet on a statement.
+
+**REQ-036:** If the result is negative, the worksheet shows a **trust shortfall** in place of a transfer amount. That means client money has been spent, so it is presented as an error, not as "$0 available".
+
+**REQ-037:** The worksheet lists **close exceptions** and labels the figure *provisional* while any remain:
+
+- uncategorized transactions in any business account since the close anchor
+- a transaction under `Billable to Client` with no sub-type
+- a debit in the trust-inflow category, or a credit in a billable category
+- pending transactions in the trust account
+- a sync older than 24 hours
+- a statement with an unresolved settlement variance
+- a non-remittance, non-transfer debit from the trust account (an operating expense paid from client funds; see D1)
+
+**REQ-038:** The worksheet is derived on the fly and never stored. When the owner records a transfer, the next sync shows the debit and the worksheet recomputes.
+
+### 7.6 Earnings Proof (P&L Bridge)
+
+**REQ-039:** Beside the worksheet, a bridge from the **close anchor** (a stored date plus the surplus at that date):
+
+```
+  Opening surplus at anchor
++ Commission retained          Σ(payout − royaltySubtotal) per statement — NOT sumCommissions (they differ by a cent)
++ Charges recovered            Σ statement charges
++ Owner contributions into the trust account
+− Every other debit from the trust account other than remittances (fees, card payments, transfers out, draws)
+= Closing surplus              must equal trust balance − client funds held
+```
+
+Any difference is shown as *Unexplained* and is itself a close exception.
+
+**REQ-040 (golden fixture):** From the 2026-09-08 transfer (surplus $1,020.00) to the 2026-11-06 sync, the bridge must reproduce the following:
+
+| Line | Amount |
+|------|-------:|
+| Opening surplus | 1,020.00 |
+| Commission retained (#72 $4,294.22 + #73 $5,606.01) | +9,900.23 |
+| Charges recovered | +38.00 |
+| Owner contribution | +150.00 |
+| Card payments | −1,136.91 |
+| Bank fees | −20.00 |
+| **Closing surplus** | **9,951.32** |
+
+The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,951.32. Before D1 took effect, the $1,877.13 card balance was still payable from checking, so the safe transfer that day was 9,951.32 − 1,877.13 − 2,000.00 = **$6,074.19**.
+
+### 7.7 Statement Settlement
+
+**REQ-041:** Each statement has a settlement status — **open**, **paid**, or **variance** — determined by matching `Client Remittance` debits in the trust account to it. One statement may be paid by several ACH debits (amounts over $100,000 are split across business days). The app proposes a match; the owner confirms it. Confirmed matches are stored in a separate append-only record (`statement_settlements_{familyId}`); the statement itself stays immutable (REQ-025).
+
+**REQ-042:** A variance is resolved by **accepting it with a note** (D4) or by a later statement carrying an explicit adjustment line. The issued statement is never edited.
+
+**REQ-043:** The settled date and amount come from the bank, not from `paymentDate`. `paymentDate` remains the date printed on the statement.
+
+### 7.8 Statement Correctness (amends §3.5–3.7)
+
+**REQ-013 (amended):** A statement includes every trust inflow dated on or before a cut-off (default: the generation date) that is not on any non-void statement. A trust inflow may appear on **at most one** non-void statement, enforced under the statements lock. `periodMonth` becomes an editable label. Its default is the month of the earliest included deposit, moved back one month if that deposit falls on days 1–5. Run against the bank history, this rule reproduces every legacy statement grouping, including the 2026-01-02 straggler and the 2026-03-02 / 03-30 split.
+
+**REQ-016 (amended):** Billable amounts are **signed**, so a refund nets against its charge rather than adding to it. A transaction under the billable root with no sub-type **blocks generation** with a message naming the transaction. It is never silently dropped.
+
+**REQ-016a:** A debit in the trust-inflow category (a reversal) blocks generation. It is not converted to a positive payout.
+
+**REQ-025 (amended):** Statements are **voided**, never deleted. A voided statement keeps its record and payment number, shows as void in history, and releases its deposits for a later statement. The delete route is removed.
+
+### 7.9 Out of Scope (v1.1)
+
+- Moving money. The app computes the transfer; the owner makes it.
+- A tax reserve recommendation, year-end CPA export, and the P&L report beyond the bridge (still Phase 2+).
+- Yield on operating cash, and any treatment of interest earned on client funds.
+
+### 7.10 Open Questions
+
+- **Close anchor.** Proposed: 2026-09-08 (the REQ-040 fixture) rather than statement #68, since owner draws before then are not yet categorized.
+- **Floor.** Should it be a flat $2,000, or $2,000 plus the next ACH fee ($2.50 per ACH, $5.00 when a remittance over $100,000 is split)? Proposed: flat, editable.
+- **Settlement match proposal.** Proposed: exact amount within 5 business days after `createdAt`, combining up to two debits; anything else is matched by hand.
