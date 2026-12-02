@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### [7.18.1](https://github.com/JCarran0/household-budgeting/compare/v7.18.0...v7.18.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **business:** reject a malformed --month in add-marketing-category ([f355e82](https://github.com/JCarran0/household-budgeting/commit/f355e8205b02193bcd8752e0564d8de87a1d32e5))
+
 ## [7.18.0](https://github.com/JCarran0/household-budgeting/compare/v7.17.0...v7.18.0) (2026-12-02)
 
 
