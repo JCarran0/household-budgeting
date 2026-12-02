@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.18.0](https://github.com/JCarran0/household-budgeting/compare/v7.17.0...v7.18.0) (2026-12-02)
+
+
+### Features
+
+* **business:** bill marketing above a monthly allowance on statements ([a958f5b](https://github.com/JCarran0/household-budgeting/commit/a958f5beb8caa0e64fa9c177c5c332972ee95345))
+
+
+### Documentation
+
+* **business-workspace:** add v1.1 month-end close & safe-to-transfer requirements ([470d9f7](https://github.com/JCarran0/household-budgeting/commit/470d9f703d5343477a5e0dd3048dc5c743bb4f79))
+* **business-workspace:** card autopay draws on checking; subtract card balance in safe-to-transfer ([06b197c](https://github.com/JCarran0/household-budgeting/commit/06b197c80a79c5619d97f62ed777628dda5fad63))
+
 ## [7.17.0](https://github.com/JCarran0/household-budgeting/compare/v7.16.1...v7.17.0) (2026-10-24)
 
 
