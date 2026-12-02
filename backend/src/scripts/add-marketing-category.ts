@@ -42,6 +42,7 @@ async function main(): Promise<void> {
   const { args } = parseArgs(['run', ...process.argv.slice(2)]);
   const familyId = requireArg(args, 'family');
   const month = typeof args.month === 'string' ? args.month : undefined;
+  if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) fail(`--month must be YYYY-MM (got "${month}")`);
   const apply = args.apply === true;
   const store: StorageAdapter = args.prod === true ? prodStore() : new FilesystemAdapter();
   const where = args.prod === true ? 'PRODUCTION' : 'local';
