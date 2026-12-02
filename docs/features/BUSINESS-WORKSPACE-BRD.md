@@ -2,7 +2,7 @@
 
 **Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft, except §7.9 Marketing Allowance (built ahead, 2026-12-01)
 **Author:** Jared Carrano
-**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9)
+**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9) · 2026-12-02 (D1 amended: card paid from checking)
 **Version:** 1.2
 
 ---
@@ -171,7 +171,7 @@ The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in th
 
 | # | Decision |
 |---|----------|
-| D1 | **Account roles.** Checking (…5083) is the **trust** account: client funds plus the floor, nothing else. Savings (…6771) is OoT's **operating** account. The business card (…9695) is paid **from savings by autopay**, so no OoT expense is paid from the trust account. |
+| D1 | **Account roles.** Checking (…5083) is the **trust** account. Savings (…6771) is OoT's **operating** account. ~~The business card (…9695) is paid **from savings by autopay**, so no OoT expense is paid from the trust account.~~ **Amended 2026-12-02:** Chase does not offer card autopay from savings, so the business card (…9695) is paid **from checking by autopay**. Checking therefore holds client funds, the floor, OoT's surplus, and the card balance owed. The card is the **only** route by which OoT expenses reach checking; any other OoT expense paid from checking is still an exception (REQ-037). |
 | D2 | **Floor = $2,000**, configurable. This is the Chase minimum-daily-balance fee waiver as observed in the history; confirm against the current fee schedule. |
 | D3 | **Billable charges require client agreement.** A charge may be deducted from client funds only if it is in a billable sub-type the client has agreed to. ~~Marketing spend (Amazon Ads) is OoT's own overhead; any marketing the client receives is gratis.~~ **Amended 2026-12-01:** the client has agreed (verbally, confirmed by the owner 2026-12-01) that OoT covers the first $500 of marketing each month and that spend above it is deducted on the statement, from November 2026. See §7.9. |
 | D4 | **Variances are written off, not re-billed.** The $38 over-remitted on #70/#71 is accepted with a note; issued statements are never edited. |
@@ -181,20 +181,23 @@ The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in th
 
 **REQ-032:** *(Marketing built ahead in §7.9; the rest pending.)* The business seed adds two reserved roots, `BIZ_OWNER_DRAW` and `BIZ_OWNER_CONTRIBUTION`, and two Overhead children, *Marketing* and *Research & Software*. Existing workspaces receive them by a one-shot, audit-first migration that also re-parents any user-created marketing category under Overhead.
 
-**REQ-033:** Business settings record each linked account's role: `trust`, `operating`, or `card`. Exactly one account is `trust`. The worksheet does not compute until a trust account is designated.
+**REQ-033:** Business settings record each linked account's role: `trust`, `operating`, or `card`. Exactly one account is `trust`. The worksheet does not compute until a trust account is designated. A `card` account also records which account pays it (default: the trust account, per D1); only cards paid from the trust account enter REQ-034a.
 
 ### 7.5 Safe-to-Transfer Worksheet
 
-**REQ-034:** The worksheet shows, as of the last sync:
+**REQ-034 (amended 2026-12-02):** The worksheet shows, as of the last sync:
 
 ```
   Trust account balance        (available balance; current if unavailable; the lower if both)
 − Client funds held            (REQ-035)
+− Card balance owed            (REQ-034a)
 − Floor                        (D2)
 = Safe to transfer
 ```
 
 Every line links to the transactions or statements behind it.
+
+**REQ-034a:** **Card balance owed** = the current balance of every account with the `card` role whose autopay draws on the trust account, at the last sync. It is the current balance, not the statement balance: it includes charges not yet billed, so a transfer sized today still leaves the floor intact when this cycle's autopay posts and while the next cycle accrues. A card credit balance counts as $0, never as money available to transfer. A card account whose balance is unavailable is a close exception (REQ-037).
 
 **REQ-035:** **Client funds held** = Σ remittance totals of non-void statements not yet settled (§7.7) + the client's share of trust inflows not yet on any statement. That share is computed with the REQ-015 rule: `round(Σ payout × (1 − rate))`, minus any agreed billable charges not yet on a statement.
 
@@ -208,7 +211,8 @@ Every line links to the transactions or statements behind it.
 - pending transactions in the trust account
 - a sync older than 24 hours
 - a statement with an unresolved settlement variance
-- a non-remittance, non-transfer debit from the trust account (an operating expense paid from client funds; see D1)
+- a debit from the trust account that is not a remittance, a transfer between OoT's own accounts, or a payment to a `card` account (an operating expense paid directly from checking; see D1)
+- a `card` account whose balance is unavailable at the last sync (REQ-034a)
 
 **REQ-038:** The worksheet is derived on the fly and never stored. When the owner records a transfer, the next sync shows the debit and the worksheet recomputes.
 
@@ -239,7 +243,7 @@ Any difference is shown as *Unexplained* and is itself a close exception.
 | Bank fees | −20.00 |
 | **Closing surplus** | **9,951.32** |
 
-The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,951.32. Before D1 took effect, the $1,877.13 card balance was still payable from checking, so the safe transfer that day was 9,951.32 − 1,877.13 − 2,000.00 = **$6,074.19**.
+The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,951.32. The $1,877.13 card balance was payable from checking (D1 as amended), so the safe transfer that day was 9,951.32 − 1,877.13 − 2,000.00 = **$6,074.19**. This is the REQ-034 golden figure: with the card line in the worksheet, it must reproduce $6,074.19 for the 2026-11-06 sync.
 
 ### 7.7 Statement Settlement
 
