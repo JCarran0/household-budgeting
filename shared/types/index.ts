@@ -2111,6 +2111,26 @@ export interface StatementHeader {
   notes?: string;
 }
 
+/**
+ * Marketing allowance (BUSINESS-WORKSPACE-BRD §7.9, D3 amended 2026-12-01).
+ * OoT covers the first `monthlyAllowance` of marketing spend each calendar
+ * month; anything above it is billed to the client. Applies to statement
+ * periods on or after `startMonth`; earlier months stay OoT overhead.
+ */
+export interface MarketingAllowanceSettings {
+  monthlyAllowance: number;   // e.g. 500
+  startMonth: string;         // YYYY-MM, first month billed
+}
+
+/** Marketing breakdown snapshotted onto a statement (REQ-045). */
+export interface StatementMarketing {
+  month: string;              // YYYY-MM the spend belongs to
+  spend: number;              // Signed net spend (refunds reduce it), cents-rounded
+  allowance: number;          // Allowance in force when generated
+  billable: number;           // max(0, spend − allowance); also a StatementCharge
+  transactionIds: string[];   // Source transactions (provenance)
+}
+
 /** An immutable persisted royalty statement record */
 export interface BusinessStatement {
   id: string;
@@ -2123,6 +2143,8 @@ export interface BusinessStatement {
   charges: StatementCharge[];   // All configured sub-types, including $0 lines
   remittanceTotal: number;      // royaltySubtotal - Σ charges
   clientHeader: StatementHeader;
+  /** Present only when a marketing allowance applied to this period (REQ-045). */
+  marketing?: StatementMarketing;
   createdAt: string;            // ISO timestamp
 }
 // Household Ledger types live in their own module (HOUSEHOLD-LEDGER-BRD).

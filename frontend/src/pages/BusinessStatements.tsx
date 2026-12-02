@@ -32,7 +32,7 @@ export function BusinessStatements() {
               History
             </Tabs.Tab>
             <Tabs.Tab value="settings" leftSection={<IconSettings size={16} />}>
-              Header Settings
+              Statement Settings
             </Tabs.Tab>
           </Tabs.List>
 

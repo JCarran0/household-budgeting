@@ -30,15 +30,21 @@ import { CategoryService } from './categoryService';
 import {
   resolveStatementRole,
   billableSubTypeOf,
+  isMarketingCategory,
   BILLABLE_SUBTYPES,
 } from '../constants/categoryTemplates';
 import {
   computeStatement,
   type TrustInflowTxn,
   type BillableBySubtype,
+  type MarketingInput,
 } from '../shared/utils/businessStatementCalc';
-import type { BusinessStatement, StatementHeader } from '../shared/types';
-import { NotFoundError } from '../errors';
+import type {
+  BusinessStatement,
+  MarketingAllowanceSettings,
+  StatementHeader,
+} from '../shared/types';
+import { ConflictError, NotFoundError } from '../errors';
 import { childLogger } from '../utils/logger';
 
 const log = childLogger('statementService');
@@ -83,6 +89,13 @@ export interface GenerateStatementOptions {
    * placeholder is used — callers should provide real values in production.
    */
   clientHeader?: StatementHeader;
+  /**
+   * Marketing allowance from business settings. When set and the period is on
+   * or after its startMonth, the statement carries the month's marketing spend,
+   * the allowance, and bills the excess (REQ-045). Absent → marketing stays
+   * overhead and the statement is unchanged.
+   */
+  marketingAllowance?: MarketingAllowanceSettings;
 }
 
 // Minimal stored-transaction shape we need for statement partitioning.
@@ -142,9 +155,17 @@ export class StatementService {
     // Partition transactions by statement role
     const trustInflowTxns: TrustInflowTxn[] = [];
     const billableBySubtype: BillableBySubtype = {};
+    const marketingTxns: Array<{ transactionId: string; amount: number }> = [];
 
     for (const txn of monthTxns) {
       if (!txn.categoryId) continue; // uncategorized excluded (BRD REQ-018 / REQ-009)
+
+      // Marketing sits under Overhead, so it is checked before role resolution
+      // (which would exclude it). Signed: positive = charge, negative = refund.
+      if (isMarketingCategory(txn.categoryId, allCategories)) {
+        marketingTxns.push({ transactionId: txn.id, amount: txn.amount });
+        continue;
+      }
 
       const role = resolveStatementRole(txn.categoryId, allCategories);
       if (role === null) continue; // not a business role → skip
@@ -169,9 +190,29 @@ export class StatementService {
       // overhead, commission, remittance: excluded from statement (REQ-018)
     }
 
+    // Months before the allowance's startMonth stay OoT overhead (REQ-046):
+    // no marketing block at all, so earlier statements regenerate unchanged.
+    const allowance = opts.marketingAllowance;
+    const marketing: MarketingInput | undefined =
+      allowance && periodMonth >= allowance.startMonth
+        ? { month: periodMonth, txns: marketingTxns, allowance: allowance.monthlyAllowance }
+        : undefined;
+
     // Compute next payment number under the write lock
     return this.repository.withLock(familyId, async () => {
       const existing = await this.repository.getAll(familyId);
+
+      // The allowance applies once per calendar month (REQ-045): a second
+      // statement for a month already billed would charge its marketing twice.
+      if (marketing) {
+        const prior = existing.find((s) => s.marketing?.month === marketing.month);
+        if (prior) {
+          throw new ConflictError(
+            `Marketing for ${marketing.month} is already on statement #${prior.paymentNumber}. ` +
+              'Delete that statement first to regenerate it.',
+          );
+        }
+      }
 
       let paymentNumber: number;
       if (opts.paymentNumber !== undefined) {
@@ -199,6 +240,7 @@ export class StatementService {
         paymentDate,
         periodMonth,
         clientHeader,
+        marketing,
       });
 
       const statement: BusinessStatement = {

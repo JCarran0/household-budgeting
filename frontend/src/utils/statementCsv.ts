@@ -8,6 +8,10 @@
  */
 import type { BusinessStatement } from '../../../shared/types';
 import { notifications } from '@mantine/notifications';
+import {
+  MARKETING_CHARGE_SUBTYPE,
+  describeMarketing,
+} from '../../../shared/utils/businessStatementCalc';
 
 /**
  * Escape a value for RFC-4180 CSV:
@@ -67,7 +71,11 @@ export function exportStatementToCSV(statement: BusinessStatement): void {
   // Section 3: totals block
   rows.push(['Royalty Subtotal', '', '', formatMoney(statement.royaltySubtotal)].map(escapeCSV).join(','));
   for (const charge of statement.charges) {
-    rows.push([charge.label, '', '', formatMoney(charge.amount)].map(escapeCSV).join(','));
+    const label =
+      charge.subType === MARKETING_CHARGE_SUBTYPE && statement.marketing
+        ? `${charge.label} (${describeMarketing(statement.marketing)})`
+        : charge.label;
+    rows.push([label, '', '', formatMoney(charge.amount)].map(escapeCSV).join(','));
   }
   rows.push(['Remittance Total', '', '', formatMoney(statement.remittanceTotal)].map(escapeCSV).join(','));
 

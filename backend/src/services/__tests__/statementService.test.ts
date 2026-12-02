@@ -21,12 +21,19 @@
 import { StatementService, DEFAULT_FIRST_PAYMENT_NUMBER } from '../statementService';
 import { InMemoryDataService } from '../dataService';
 import { CategoryService } from '../categoryService';
-import { roundHalfUp } from '../../shared/utils/businessStatementCalc';
+import {
+  roundHalfUp,
+  describeMarketing,
+  MARKETING_CHARGE_SUBTYPE,
+} from '../../shared/utils/businessStatementCalc';
 import {
   BUSINESS_CATEGORY_SEED,
   STATEMENT_ROLES,
   BILLABLE_SUBTYPES,
+  MARKETING_CATEGORY,
+  MARKETING_CATEGORY_ID,
 } from '../../constants/categoryTemplates';
+import { ConflictError } from '../../errors';
 import type { Category } from '../../shared/types';
 
 // ---------------------------------------------------------------------------
@@ -542,5 +549,154 @@ describe('deleteStatement', () => {
     );
     // Original is untouched
     expect(await service.listStatements(BIZ_FAMILY)).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// REQ-044..046 — marketing allowance (D3 amended 2026-12-01)
+// ---------------------------------------------------------------------------
+
+describe('marketing allowance', () => {
+  const ALLOWANCE = { monthlyAllowance: 500, startMonth: PERIOD_MONTH };
+  let ds: InMemoryDataService;
+  let service: StatementService;
+
+  async function generate(
+    marketing: Array<{ id: string; amount: number; date?: string }>,
+    opts: { marketingAllowance?: typeof ALLOWANCE; periodMonth?: string } = { marketingAllowance: ALLOWANCE },
+  ) {
+    await seedTransactions(ds, BIZ_FAMILY, [
+      makeTxn({ id: 'trust-1', categoryId: STATEMENT_ROLES.trustInflow, amount: -1000.0 }),
+      makeTxn({ id: 'report-1', categoryId: 'BIZ_BILLABLE_BOOK_REPORT', amount: 19.0 }),
+      ...marketing.map((m) => makeTxn({ ...m, categoryId: MARKETING_CATEGORY_ID })),
+    ]);
+    return service.generateStatement(BIZ_FAMILY, opts.periodMonth ?? PERIOD_MONTH, TODAY, {
+      marketingAllowance: opts.marketingAllowance,
+    });
+  }
+
+  function marketingCharge(s: { charges: Array<{ subType: string; amount: number }> }) {
+    return s.charges.find((c) => c.subType === MARKETING_CHARGE_SUBTYPE);
+  }
+
+  beforeEach(() => {
+    ds = new InMemoryDataService();
+    service = new StatementService(ds, makeCategoryService(ds));
+  });
+
+  it('bills only the spend above the allowance and deducts it from the remittance', async () => {
+    const s = await generate([
+      { id: 'ads-1', amount: 400.2 },
+      { id: 'ads-2', amount: 412.2 },
+    ]);
+    expect(s.marketing).toEqual({
+      month: PERIOD_MONTH,
+      spend: 812.4,
+      allowance: 500,
+      billable: 312.4,
+      transactionIds: ['ads-1', 'ads-2'],
+    });
+    expect(marketingCharge(s)?.amount).toBe(312.4);
+    // 1000 × 0.95 = 950.00; − 19.00 report − 312.40 marketing = 618.60
+    expect(s.remittanceTotal).toBe(618.6);
+  });
+
+  it('bills $0 under the allowance and does not credit the unused part', async () => {
+    const s = await generate([{ id: 'ads-1', amount: 120 }]);
+    expect(s.marketing?.billable).toBe(0);
+    expect(marketingCharge(s)?.amount).toBe(0);
+    expect(s.remittanceTotal).toBe(931.0);
+  });
+
+  it('bills $0 at exactly the allowance', async () => {
+    const s = await generate([{ id: 'ads-1', amount: 250 }, { id: 'ads-2', amount: 250 }]);
+    expect(s.marketing?.spend).toBe(500);
+    expect(s.marketing?.billable).toBe(0);
+  });
+
+  it('nets a refund against the month instead of adding to it', async () => {
+    const s = await generate([
+      { id: 'ads-1', amount: 700 },
+      { id: 'ads-refund', amount: -150 },
+    ]);
+    expect(s.marketing?.spend).toBe(550);
+    expect(s.marketing?.billable).toBe(50);
+  });
+
+  it('still shows the marketing block in a month with no spend', async () => {
+    const s = await generate([]);
+    expect(s.marketing).toEqual({ month: PERIOD_MONTH, spend: 0, allowance: 500, billable: 0, transactionIds: [] });
+    expect(marketingCharge(s)?.amount).toBe(0);
+  });
+
+  it('counts only the statement month', async () => {
+    const s = await generate([
+      { id: 'ads-jan', amount: 600 },
+      { id: 'ads-feb', amount: 900, date: '2026-02-03' },
+    ]);
+    expect(s.marketing?.transactionIds).toEqual(['ads-jan']);
+    expect(s.marketing?.billable).toBe(100);
+  });
+
+  it('leaves months before startMonth unchanged — marketing stays overhead', async () => {
+    const s = await generate([{ id: 'ads-1', amount: 900 }], {
+      marketingAllowance: { monthlyAllowance: 500, startMonth: '2026-02' },
+    });
+    expect(s.marketing).toBeUndefined();
+    expect(marketingCharge(s)).toBeUndefined();
+    expect(s.charges).toHaveLength(BILLABLE_SUBTYPES.length);
+    expect(s.remittanceTotal).toBe(931.0);
+  });
+
+  it('leaves the statement unchanged when no allowance is configured', async () => {
+    const s = await generate([{ id: 'ads-1', amount: 900 }], {});
+    expect(s.marketing).toBeUndefined();
+    expect(s.remittanceTotal).toBe(931.0);
+  });
+
+  it('counts a user-created child of Marketing', async () => {
+    const withChild: Category[] = [
+      ...(BUSINESS_CATEGORY_SEED as unknown as Category[]),
+      { ...MARKETING_CATEGORY, id: 'CUSTOM_AMAZON_ADS', name: 'Amazon Ads', parentId: MARKETING_CATEGORY_ID, isCustom: true },
+    ];
+    service = new StatementService(ds, {
+      getAllCategories: async () => withChild,
+    } as unknown as CategoryService);
+    await seedTransactions(ds, BIZ_FAMILY, [
+      makeTxn({ id: 'ads-1', categoryId: 'CUSTOM_AMAZON_ADS', amount: 650 }),
+    ]);
+    const s = await service.generateStatement(BIZ_FAMILY, PERIOD_MONTH, TODAY, { marketingAllowance: ALLOWANCE });
+    expect(s.marketing?.billable).toBe(150);
+  });
+
+  it('refuses a second statement that would bill the same month twice', async () => {
+    const first = await generate([{ id: 'ads-1', amount: 900 }]);
+    await expect(
+      service.generateStatement(BIZ_FAMILY, PERIOD_MONTH, TODAY, { marketingAllowance: ALLOWANCE }),
+    ).rejects.toThrow(ConflictError);
+    // Deleting the first frees the month to be regenerated.
+    await service.deleteStatement(BIZ_FAMILY, first.id);
+    const again = await service.generateStatement(BIZ_FAMILY, PERIOD_MONTH, TODAY, { marketingAllowance: ALLOWANCE });
+    expect(again.marketing?.billable).toBe(400);
+  });
+
+  it('snapshots the allowance: changing the setting later does not alter a stored statement', async () => {
+    const s = await generate([{ id: 'ads-1', amount: 900 }]);
+    const stored = await service.getStatement(BIZ_FAMILY, s.id);
+    expect(stored.marketing?.allowance).toBe(500);
+    expect(stored.remittanceTotal).toBe(531.0);
+  });
+});
+
+describe('describeMarketing', () => {
+  it('explains an overage', () => {
+    expect(
+      describeMarketing({ month: '2026-11', spend: 812.4, allowance: 500, billable: 312.4, transactionIds: [] }),
+    ).toBe('November 2026 spend $812.40, less $500.00 monthly allowance at no charge');
+  });
+  it('explains spend within the allowance', () => {
+    expect(
+      describeMarketing({ month: '2026-12', spend: 1200, allowance: 1500, billable: 0, transactionIds: [] }),
+    ).toBe('December 2026 spend $1,200.00, within the $1,500.00 monthly allowance at no charge');
   });
 });

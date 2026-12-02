@@ -1,9 +1,9 @@
 # Business Workspace — Business Requirements Document
 
-**Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft
+**Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft, except §7.9 Marketing Allowance (built ahead, 2026-12-01)
 **Author:** Jared Carrano
-**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1)
-**Version:** 1.1
+**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9)
+**Version:** 1.2
 
 ---
 
@@ -173,13 +173,13 @@ The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in th
 |---|----------|
 | D1 | **Account roles.** Checking (…5083) is the **trust** account: client funds plus the floor, nothing else. Savings (…6771) is OoT's **operating** account. The business card (…9695) is paid **from savings by autopay**, so no OoT expense is paid from the trust account. |
 | D2 | **Floor = $2,000**, configurable. This is the Chase minimum-daily-balance fee waiver as observed in the history; confirm against the current fee schedule. |
-| D3 | **Billable charges require client agreement.** A charge may be deducted from client funds only if it is in a billable sub-type the client has agreed to. Marketing spend (Amazon Ads) is OoT's own overhead; any marketing the client receives is gratis. |
+| D3 | **Billable charges require client agreement.** A charge may be deducted from client funds only if it is in a billable sub-type the client has agreed to. ~~Marketing spend (Amazon Ads) is OoT's own overhead; any marketing the client receives is gratis.~~ **Amended 2026-12-01:** the client has agreed (verbally, confirmed by the owner 2026-12-01) that OoT covers the first $500 of marketing each month and that spend above it is deducted on the statement, from November 2026. See §7.9. |
 | D4 | **Variances are written off, not re-billed.** The $38 over-remitted on #70/#71 is accepted with a note; issued statements are never edited. |
 | D5 | **Owner money is categorized, never left as an uncategorized transfer.** Withdrawals to the owner are *Owner Draw*; deposits from the owner are *Owner Contribution*. Transfers between OoT's own accounts stay neutral *Transfer*. |
 
 ### 7.4 Categories & Account Roles
 
-**REQ-032:** The business seed adds two reserved roots, `BIZ_OWNER_DRAW` and `BIZ_OWNER_CONTRIBUTION`, and two Overhead children, *Marketing* and *Research & Software*. Existing workspaces receive them by a one-shot, audit-first migration that also re-parents any user-created marketing category under Overhead.
+**REQ-032:** *(Marketing built ahead in §7.9; the rest pending.)* The business seed adds two reserved roots, `BIZ_OWNER_DRAW` and `BIZ_OWNER_CONTRIBUTION`, and two Overhead children, *Marketing* and *Research & Software*. Existing workspaces receive them by a one-shot, audit-first migration that also re-parents any user-created marketing category under Overhead.
 
 **REQ-033:** Business settings record each linked account's role: `trust`, `operating`, or `card`. Exactly one account is `trust`. The worksheet does not compute until a trust account is designated.
 
@@ -259,13 +259,38 @@ The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,95
 
 **REQ-025 (amended):** Statements are **voided**, never deleted. A voided statement keeps its record and payment number, shows as void in history, and releases its deposits for a later statement. The delete route is removed.
 
-### 7.9 Out of Scope (v1.1)
+### 7.9 Marketing Allowance (v1.2 — built ahead of the rest of §7)
+
+Amends D3 and REQ-018. Built before the rest of v1.1 so the November 2026 statement could carry it.
+
+**Decisions (2026-12-01)**
+
+| # | Decision |
+|---|----------|
+| M1 | OoT covers marketing up to a **monthly allowance** ($500). Spend above it is billed to the client as an Other Fees & Charges line. |
+| M2 | **Forward only.** Billing starts with November 2026. September and October 2026 marketing stays OoT overhead and is never billed. |
+| M3 | The allowance never produces a credit to the client, and an unused allowance does not carry over. |
+| M4 | The statement shows the month's spend and the allowance every month the allowance applies, even when nothing is billed, so the client sees what they received at no charge. |
+
+**REQ-044:** Business settings hold an optional marketing allowance: a monthly amount and the first month it applies (`startMonth`). When unset, marketing is overhead and statements are unchanged. A settings save that omits the allowance keeps the stored one; it is turned off only by an explicit null.
+
+**REQ-045:** The reserved category **Marketing** (`BIZ_OVERHEAD_MARKETING`) is a child of Overhead. For a statement whose period is on or after `startMonth`, the generator sums the period month's transactions in Marketing and its descendants, **signed** (a refund reduces spend), and computes `billable = max(0, spend − allowance)`. The statement stores the breakdown (month, spend, allowance, billable, source transaction ids) and a charge line *Marketing (above monthly allowance)* for `billable`, which the remittance subtracts like any other charge. The preview, PDF and CSV print one explanatory line under the charge (e.g. "November 2026 spend $812.40, less $500.00 monthly allowance at no charge"). The allowance applies **once per calendar month**: generating a second statement whose marketing month is already on a stored statement is refused; deleting that statement frees the month.
+
+**REQ-046:** Periods before `startMonth` carry no marketing block at all, so they generate exactly as before.
+
+**Interaction with the rest of §7, when built:**
+- REQ-013 (amended) groups deposits by cut-off rather than calendar month. Marketing stays **calendar-month**: a month's marketing goes on the first statement generated after that month ends, and each month is billed on at most one non-void statement (enforced alongside the deposit rule).
+- REQ-025 (amended) replaces delete with void; voiding a statement releases its marketing month the way it releases deposits.
+- REQ-035: billable marketing for a completed month not yet on a statement is an agreed billable charge, and reduces client funds held.
+- REQ-032's migration must skip Marketing, which `backend/src/scripts/add-marketing-category.ts` already adds.
+
+### 7.10 Out of Scope (v1.1)
 
 - Moving money. The app computes the transfer; the owner makes it.
 - A tax reserve recommendation, year-end CPA export, and the P&L report beyond the bridge (still Phase 2+).
 - Yield on operating cash, and any treatment of interest earned on client funds.
 
-### 7.10 Open Questions
+### 7.11 Open Questions
 
 - **Close anchor.** Proposed: 2026-09-08 (the REQ-040 fixture) rather than statement #68, since owner draws before then are not yet categorized.
 - **Floor.** Should it be a flat $2,000, or $2,000 plus the next ACH fee ($2.50 per ACH, $5.00 when a remittance over $100,000 is split)? Proposed: flat, editable.

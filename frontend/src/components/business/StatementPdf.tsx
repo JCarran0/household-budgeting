@@ -16,7 +16,11 @@ import {
   StyleSheet,
 } from '@react-pdf/renderer';
 import type { BusinessStatement } from '../../../../shared/types';
-import { DEFAULT_STATEMENT_NOTES } from '../../../../shared/utils/businessStatementCalc';
+import {
+  DEFAULT_STATEMENT_NOTES,
+  MARKETING_CHARGE_SUBTYPE,
+  describeMarketing,
+} from '../../../../shared/utils/businessStatementCalc';
 
 interface StatementPdfProps {
   statement: BusinessStatement;
@@ -104,6 +108,11 @@ const styles = StyleSheet.create({
   colRoyalty: { width: '25%', textAlign: 'right' },
   colDescription: { width: '75%' },
   colAmount: { width: '25%', textAlign: 'right' },
+  chargeDetail: {
+    fontSize: 7.5,
+    color: '#666',
+    marginTop: 1,
+  },
   totalsRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
@@ -128,7 +137,7 @@ const styles = StyleSheet.create({
     color: '#1a6b5a',
   },
   notes: {
-    marginTop: 24,
+    marginTop: 12,
     paddingTop: 8,
     borderTopWidth: 0.5,
     borderTopColor: '#ddd',
@@ -141,7 +150,7 @@ const styles = StyleSheet.create({
 });
 
 export function StatementPdf({ statement }: StatementPdfProps) {
-  const { clientHeader, lineItems, royaltySubtotal, charges, remittanceTotal } = statement;
+  const { clientHeader, lineItems, royaltySubtotal, charges, remittanceTotal, marketing } = statement;
   // Legacy statements snapshotted before footer notes existed have no notes;
   // fall back to the standard footer. An explicit '' (cleared) stays omitted.
   const notes = clientHeader.notes ?? DEFAULT_STATEMENT_NOTES;
@@ -218,16 +227,19 @@ export function StatementPdf({ statement }: StatementPdfProps) {
             </View>
             {charges.map((charge) => (
               <View key={charge.subType} style={styles.tableRow}>
-                <Text style={styles.colDescription}>{charge.label}</Text>
+                <View style={styles.colDescription}>
+                  <Text>{charge.label}</Text>
+                  {charge.subType === MARKETING_CHARGE_SUBTYPE && marketing ? (
+                    <Text style={styles.chargeDetail}>{describeMarketing(marketing)}</Text>
+                  ) : null}
+                </View>
                 <Text style={styles.colAmount}>{formatMoney(charge.amount)}</Text>
               </View>
             ))}
           </View>
         </View>
 
-        <View style={styles.divider} />
-
-        {/* Remittance total */}
+        {/* Remittance total — its own top border is the divider */}
         <View style={styles.remittanceRow}>
           <Text style={styles.remittanceText}>
             Remittance Total: {formatMoney(remittanceTotal)}

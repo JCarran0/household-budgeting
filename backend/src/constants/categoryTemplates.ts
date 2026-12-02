@@ -33,6 +33,25 @@ export const BILLABLE_SUBTYPES: ReadonlyArray<{ readonly id: string; readonly la
   { id: 'BIZ_BILLABLE_BOOK_SHIPPING', label: 'Book Shipping' },
 ] as const;
 
+/**
+ * Marketing (REQ-032, partial). A child of Overhead: spend up to the monthly
+ * allowance stays OoT overhead; the statement bills only the excess (REQ-045).
+ * Reserved so the statement can find it by id rather than by a user-editable name.
+ */
+export const MARKETING_CATEGORY_ID = 'BIZ_OVERHEAD_MARKETING';
+
+export const MARKETING_CATEGORY: Category = {
+  id: MARKETING_CATEGORY_ID,
+  name: 'Marketing',
+  parentId: STATEMENT_ROLES.overhead,
+  description: 'Amazon Ads and other marketing. The monthly allowance is absorbed; spend above it is billed to the client.',
+  isCustom: false,
+  isHidden: false,
+  isRollover: false,
+  isIncome: false,
+  isSavings: false,
+};
+
 // ---------------------------------------------------------------------------
 // Full seed — matches the trust-ledger taxonomy described in the BRD REQ-008
 // ---------------------------------------------------------------------------
@@ -124,6 +143,9 @@ export const BUSINESS_CATEGORY_SEED: ReadonlyArray<Category> = [
     isIncome: false,
     isSavings: false,
   },
+
+  // --- Marketing (child of Overhead; REQ-032 / REQ-045) ---
+  MARKETING_CATEGORY,
 
   // --- Commission / OoT revenue ---
   {
@@ -230,4 +252,25 @@ export function billableSubTypeOf(
  */
 export function shouldSeedCategories(workspaceType: WorkspaceType): boolean {
   return workspaceType === 'business';
+}
+
+/**
+ * True if `categoryId` is the Marketing category or a descendant of it.
+ * Checked before role resolution: Marketing sits under Overhead, which the
+ * statement otherwise excludes (REQ-018).
+ */
+export function isMarketingCategory(
+  categoryId: string,
+  allCategories: ReadonlyArray<Category>,
+): boolean {
+  const byId = new Map<string, Category>();
+  for (const cat of allCategories) byId.set(cat.id, cat);
+
+  let current: Category | undefined = byId.get(categoryId);
+  for (let depth = 0; current !== undefined && depth < 20; depth++) {
+    if (current.id === MARKETING_CATEGORY_ID) return true;
+    if (current.parentId === null) return false;
+    current = byId.get(current.parentId);
+  }
+  return false;
 }

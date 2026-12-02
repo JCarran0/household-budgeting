@@ -8,7 +8,7 @@
  * Storage key: `business_settings_{familyId}` — one record per workspace.
  *
  * Shape:
- *   { header: StatementHeader }
+ *   { header: StatementHeader, marketing?: MarketingAllowanceSettings }
  *
  * If no settings have been saved yet, all five StatementHeader fields are
  * returned as empty strings — identical to the blank placeholder the statement
@@ -16,7 +16,7 @@
  */
 
 import type { DataService } from './dataService';
-import type { StatementHeader } from '../shared/types';
+import type { MarketingAllowanceSettings, StatementHeader } from '../shared/types';
 import { DEFAULT_STATEMENT_NOTES } from '../shared/utils/businessStatementCalc';
 import { childLogger } from '../utils/logger';
 
@@ -28,6 +28,8 @@ const log = childLogger('businessSettingsService');
 
 export interface BusinessSettings {
   header: StatementHeader;
+  /** Absent → no marketing billing; marketing stays overhead (REQ-044). */
+  marketing?: MarketingAllowanceSettings;
 }
 
 // The blank default used when no settings record exists yet. Notes default to
@@ -83,6 +85,23 @@ export class BusinessSettingsService {
     await this.dataService.saveData(key, settings);
     log.info({ familyId }, 'business settings saved');
     return settings;
+  }
+
+  /**
+   * Save the header and apply a marketing-allowance change. `marketing` is
+   * tri-state so a client that sends only the header cannot wipe the
+   * allowance: undefined → keep what is stored; null → turn it off;
+   * an object → replace it (REQ-044).
+   */
+  async updateSettings(
+    familyId: string,
+    header: StatementHeader,
+    marketing: MarketingAllowanceSettings | null | undefined,
+  ): Promise<BusinessSettings> {
+    const next = marketing === undefined
+      ? (await this.getSettings(familyId)).marketing
+      : marketing ?? undefined;
+    return this.saveSettings(familyId, { header, ...(next ? { marketing: next } : {}) });
   }
 
   // ---------------------------------------------------------------------------

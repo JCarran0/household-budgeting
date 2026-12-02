@@ -125,6 +125,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction): Promis
         paymentNumber: body.paymentNumber,
         paymentDate: body.paymentDate,
         clientHeader: settings.header,
+        marketingAllowance: settings.marketing,
       },
     );
 

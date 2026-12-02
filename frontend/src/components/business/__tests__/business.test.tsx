@@ -196,7 +196,43 @@ function makeFixtureStatement(): BusinessStatement {
   };
 }
 
+/** Fixture plus $812.40 of November marketing against a $500 allowance. */
+function makeMarketingStatement(): BusinessStatement {
+  const computed = computeStatement({
+    trustInflowTxns: FIXTURE_TRUST_INFLOW,
+    billableBySubtype: FIXTURE_BILLABLE_BY_SUBTYPE,
+    billableSubtypes: FIXTURE_SUBTYPES,
+    commissionRate: 0.05,
+    paymentNumber: 75,
+    paymentDate: '2026-12-02',
+    periodMonth: '2026-11',
+    clientHeader: FIXTURE_HEADER,
+    marketing: {
+      month: '2026-11',
+      txns: [{ transactionId: 'ads-1', amount: 812.4 }],
+      allowance: 500,
+    },
+  });
+  return { ...computed, id: 'stmt-075', createdAt: '2026-12-02T00:00:00Z' };
+}
+
 describe('StatementPreview', () => {
+  it('shows the marketing charge with its spend and allowance', () => {
+    const statement = makeMarketingStatement();
+    render(
+      <MantineProvider>
+        <StatementPreview statement={statement} />
+      </MantineProvider>,
+    );
+
+    expect(screen.getByText('Marketing (above monthly allowance)')).toBeDefined();
+    expect(
+      screen.getByText('November 2026 spend $812.40, less $500.00 monthly allowance at no charge'),
+    ).toBeDefined();
+    // 91,832.22 subtotal − 19.00 report − 312.40 marketing
+    expect(screen.getByText((content) => content.includes('91,500.82'))).toBeDefined();
+  });
+
   it('renders business name and client name', () => {
     const statement = makeFixtureStatement();
     render(
@@ -319,6 +355,15 @@ describe('exportStatementToCSV', () => {
     expect(capturedContent).not.toBeNull();
     expect(capturedContent).toContain('91813.22');
     expect(capturedContent).toContain('Remittance Total');
+  });
+
+  it('CSV carries the marketing line with its explanation', () => {
+    exportStatementToCSV(makeMarketingStatement());
+
+    expect(capturedContent).toContain(
+      '"Marketing (above monthly allowance) (November 2026 spend $812.40, less $500.00 monthly allowance at no charge)",,,312.40',
+    );
+    expect(capturedContent).toContain('91500.82');
   });
 
   it('CSV contains royalty subtotal 91832.22', () => {

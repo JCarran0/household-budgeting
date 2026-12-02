@@ -49,6 +49,7 @@ import type {
   StatementLineItem,
   StatementCharge,
   StatementHeader,
+  StatementMarketing,
 } from '../types/index';
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,62 @@ export interface BillableSubtypeDescriptor {
   label: string;
 }
 
+/** Charge-line identity for billable marketing (REQ-045). */
+export const MARKETING_CHARGE_SUBTYPE = 'BIZ_OVERHEAD_MARKETING';
+export const MARKETING_CHARGE_LABEL = 'Marketing (above monthly allowance)';
+
+/**
+ * Marketing transactions for the statement month. Amounts are SIGNED as
+ * stored (positive = charge, negative = refund/credit) so a refund nets
+ * against spend instead of adding to it.
+ */
+export interface MarketingInput {
+  month: string;              // YYYY-MM
+  txns: ReadonlyArray<{ transactionId: string; amount: number }>;
+  allowance: number;
+}
+
+/**
+ * Compute the marketing breakdown: the month's net spend, the allowance, and
+ * the billable overage. The allowance covers spend up to its amount; it never
+ * produces a credit to the client, and an unused allowance does not carry over.
+ */
+export function computeMarketing(input: MarketingInput): StatementMarketing {
+  const spend = roundHalfUp(input.txns.reduce((sum, t) => sum + t.amount, 0));
+  const billable = Math.max(0, roundHalfUp(spend - input.allowance));
+  return {
+    month: input.month,
+    spend,
+    allowance: input.allowance,
+    billable,
+    transactionIds: input.txns.map((t) => t.transactionId),
+  };
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function usd(amount: number): string {
+  const sign = amount < 0 ? '-' : '';
+  return `${sign}$${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * One-line explanation printed under the marketing charge on the preview, PDF
+ * and CSV, so the client sees the month's spend and the allowance. Kept here so
+ * all three renderers say exactly the same thing.
+ */
+export function describeMarketing(m: StatementMarketing): string {
+  const [year, month] = m.month.split('-').map(Number);
+  const when = `${MONTH_NAMES[month - 1]} ${year}`;
+  if (m.billable > 0) {
+    return `${when} spend ${usd(m.spend)}, less ${usd(m.allowance)} monthly allowance at no charge`;
+  }
+  return `${when} spend ${usd(m.spend)}, within the ${usd(m.allowance)} monthly allowance at no charge`;
+}
+
 /** All inputs required by computeStatement — caller supplies everything. */
 export interface ComputeStatementInput {
   trustInflowTxns: TrustInflowTxn[];
@@ -106,6 +163,8 @@ export interface ComputeStatementInput {
   paymentDate: string;       // YYYY-MM-DD
   periodMonth: string;       // YYYY-MM
   clientHeader: StatementHeader;
+  /** Omit when no marketing allowance applies to this period (REQ-045). */
+  marketing?: MarketingInput;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +206,7 @@ export function computeStatement(
     paymentDate,
     periodMonth,
     clientHeader,
+    marketing: marketingInput,
   } = input;
 
   // --- Per-row commission and royalty (for DISPLAY only) ---
@@ -184,6 +244,18 @@ export function computeStatement(
     };
   });
 
+  // --- Marketing above the monthly allowance (REQ-045) ---
+  // Always shown when the allowance applies, even at $0, so the client sees
+  // the month's spend and the allowance every month.
+  const marketing = marketingInput ? computeMarketing(marketingInput) : undefined;
+  if (marketing) {
+    charges.push({
+      subType: MARKETING_CHARGE_SUBTYPE,
+      label: MARKETING_CHARGE_LABEL,
+      amount: marketing.billable,
+    });
+  }
+
   // --- Remittance total ---
   // roundHalfUp guards the final subtraction against IEEE-754 noise so the
   // stored remittance is an exact cent value (e.g. 91832.22 - 19.00 → 91813.22).
@@ -200,6 +272,7 @@ export function computeStatement(
     charges,
     remittanceTotal,
     clientHeader,
+    ...(marketing ? { marketing } : {}),
   };
 }
 

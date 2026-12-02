@@ -216,3 +216,41 @@ describe('generateStatement — snapshots the stored header', () => {
     expect(stmt.clientHeader).toEqual(DEFAULTED_BLANK_HEADER);
   });
 });
+
+// ---------------------------------------------------------------------------
+// REQ-044 — marketing allowance setting
+// ---------------------------------------------------------------------------
+
+describe('BusinessSettingsService.updateSettings — marketing allowance', () => {
+  const ALLOWANCE = { monthlyAllowance: 500, startMonth: '2026-11' };
+  let ds: InMemoryDataService;
+  let service: BusinessSettingsService;
+
+  beforeEach(() => {
+    ds = new InMemoryDataService();
+    service = makeSettingsService(ds);
+  });
+
+  it('is off until set', async () => {
+    expect((await service.getSettings(BIZ_FAMILY)).marketing).toBeUndefined();
+  });
+
+  it('stores the allowance alongside the header', async () => {
+    await service.updateSettings(BIZ_FAMILY, FULL_HEADER, ALLOWANCE);
+    expect((await service.getSettings(BIZ_FAMILY)).marketing).toEqual(ALLOWANCE);
+  });
+
+  it('keeps the stored allowance when a save omits it (header-only client)', async () => {
+    await service.updateSettings(BIZ_FAMILY, FULL_HEADER, ALLOWANCE);
+    await service.updateSettings(BIZ_FAMILY, { ...FULL_HEADER, clientName: 'Renamed' }, undefined);
+    const after = await service.getSettings(BIZ_FAMILY);
+    expect(after.header.clientName).toBe('Renamed');
+    expect(after.marketing).toEqual(ALLOWANCE);
+  });
+
+  it('turns marketing billing off on null', async () => {
+    await service.updateSettings(BIZ_FAMILY, FULL_HEADER, ALLOWANCE);
+    await service.updateSettings(BIZ_FAMILY, FULL_HEADER, null);
+    expect((await service.getSettings(BIZ_FAMILY)).marketing).toBeUndefined();
+  });
+});

@@ -9,7 +9,11 @@
  */
 import { Stack, Group, Text, Table, Divider, Box, Title } from '@mantine/core';
 import type { BusinessStatement } from '../../../../shared/types';
-import { DEFAULT_STATEMENT_NOTES } from '../../../../shared/utils/businessStatementCalc';
+import {
+  DEFAULT_STATEMENT_NOTES,
+  MARKETING_CHARGE_SUBTYPE,
+  describeMarketing,
+} from '../../../../shared/utils/businessStatementCalc';
 
 interface StatementPreviewProps {
   statement: BusinessStatement;
@@ -32,7 +36,7 @@ function formatDate(dateStr: string): string {
 }
 
 export function StatementPreview({ statement }: StatementPreviewProps) {
-  const { clientHeader, lineItems, royaltySubtotal, charges, remittanceTotal } = statement;
+  const { clientHeader, lineItems, royaltySubtotal, charges, remittanceTotal, marketing } = statement;
   // Legacy statements snapshotted before footer notes existed have no notes;
   // fall back to the standard footer. An explicit '' (cleared) stays omitted.
   const notes = clientHeader.notes ?? DEFAULT_STATEMENT_NOTES;
@@ -116,7 +120,12 @@ export function StatementPreview({ statement }: StatementPreviewProps) {
           <Table.Tbody>
             {charges.map((charge) => (
               <Table.Tr key={charge.subType}>
-                <Table.Td>{charge.label}</Table.Td>
+                <Table.Td>
+                  {charge.label}
+                  {charge.subType === MARKETING_CHARGE_SUBTYPE && marketing && (
+                    <Text size="xs" c="dimmed">{describeMarketing(marketing)}</Text>
+                  )}
+                </Table.Td>
                 <Table.Td ta="right">{formatMoney(charge.amount)}</Table.Td>
               </Table.Tr>
             ))}

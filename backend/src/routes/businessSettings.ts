@@ -35,8 +35,20 @@ const statementHeaderSchema = z.object({
   notes: z.string().optional(),
 });
 
+const marketingAllowanceSchema = z.object({
+  monthlyAllowance: z.number().finite().min(0).max(1_000_000)
+    .refine((n) => Math.round(n * 100) === n * 100, 'monthlyAllowance must be whole cents'),
+  startMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'startMonth must be YYYY-MM'),
+});
+
+/**
+ * `marketing` is tri-state so an older client that sends only the header can't
+ * wipe the allowance: omitted → keep what is stored; null → turn it off;
+ * an object → replace it.
+ */
 const settingsSchema = z.object({
   header: statementHeaderSchema,
+  marketing: marketingAllowanceSchema.nullable().optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -64,7 +76,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
     if (!familyId) throw new AuthorizationError();
 
     const settings = await businessSettingsService.getSettings(familyId);
-    res.json({ success: true, header: settings.header });
+    res.json({ success: true, header: settings.header, marketing: settings.marketing ?? null });
   } catch (error) {
     next(error);
   }
@@ -97,10 +109,8 @@ router.put('/', async (req: Request, res: Response, next: NextFunction): Promise
       throw err;
     }
 
-    const saved = await businessSettingsService.saveSettings(familyId, {
-      header: body.header,
-    });
-    res.json({ success: true, header: saved.header });
+    const saved = await businessSettingsService.updateSettings(familyId, body.header, body.marketing);
+    res.json({ success: true, header: saved.header, marketing: saved.marketing ?? null });
   } catch (error) {
     next(error);
   }

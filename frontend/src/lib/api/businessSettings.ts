@@ -5,10 +5,12 @@
  * (update header). Only meaningful in a business workspace.
  */
 import type { AxiosInstance } from 'axios';
-import type { StatementHeader } from '../../../../shared/types';
+import type { MarketingAllowanceSettings, StatementHeader } from '../../../../shared/types';
 
 export interface BusinessSettingsResponse {
   header: StatementHeader;
+  /** null when marketing billing is off (REQ-044). */
+  marketing: MarketingAllowanceSettings | null;
 }
 
 function isBusinessSettingsResponse(data: unknown): data is BusinessSettingsResponse {
@@ -18,6 +20,11 @@ function isBusinessSettingsResponse(data: unknown): data is BusinessSettingsResp
     'header' in data &&
     typeof (data as { header: unknown }).header === 'object'
   );
+}
+
+/** Older servers omit `marketing`; treat that as off. */
+function normalize(data: BusinessSettingsResponse): BusinessSettingsResponse {
+  return { header: data.header, marketing: data.marketing ?? null };
 }
 
 export function createBusinessSettingsApi(client: AxiosInstance) {
@@ -31,21 +38,24 @@ export function createBusinessSettingsApi(client: AxiosInstance) {
       if (!isBusinessSettingsResponse(data)) {
         throw new Error('Invalid response from GET /business/settings');
       }
-      return data;
+      return normalize(data);
     },
 
     /**
-     * Persist the StatementHeader.
-     * PUT /business/settings
+     * Persist the StatementHeader and, when given, the marketing allowance.
+     * PUT /business/settings. `marketing`: undefined keeps the stored value,
+     * null turns marketing billing off.
      */
     async updateBusinessSettings(
       header: StatementHeader,
+      marketing?: MarketingAllowanceSettings | null,
     ): Promise<BusinessSettingsResponse> {
-      const { data } = await client.put<unknown>('/business/settings', { header });
+      const body = marketing === undefined ? { header } : { header, marketing };
+      const { data } = await client.put<unknown>('/business/settings', body);
       if (!isBusinessSettingsResponse(data)) {
         throw new Error('Invalid response from PUT /business/settings');
       }
-      return data;
+      return normalize(data);
     },
   };
 }
