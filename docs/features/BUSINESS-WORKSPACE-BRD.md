@@ -2,7 +2,7 @@
 
 **Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft, except §7.9 Marketing Allowance (built ahead, 2026-12-01)
 **Author:** Jared Carrano
-**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9) · 2026-12-02 (D1 amended: card paid from checking)
+**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9) · 2026-12-02 (D1 amended: card paid from checking) · 2026-12-03 (REQ-034b remittance ACH fees)
 **Version:** 1.2
 
 ---
@@ -185,12 +185,13 @@ The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in th
 
 ### 7.5 Safe-to-Transfer Worksheet
 
-**REQ-034 (amended 2026-12-02):** The worksheet shows, as of the last sync:
+**REQ-034 (amended 2026-12-02, 2026-12-03):** The worksheet shows, as of the last sync:
 
 ```
   Trust account balance        (available balance; current if unavailable; the lower if both)
 − Client funds held            (REQ-035)
 − Card balance owed            (REQ-034a)
+− Remittance ACH fees          (REQ-034b)
 − Floor                        (D2)
 = Safe to transfer
 ```
@@ -198,6 +199,14 @@ The safe transfer is a **balance-sheet figure, not a P&L figure**: what is in th
 Every line links to the transactions or statements behind it.
 
 **REQ-034a:** **Card balance owed** = the current balance of every account with the `card` role whose autopay draws on the trust account, at the last sync. It is the current balance, not the statement balance: it includes charges not yet billed, so a transfer sized today still leaves the floor intact when this cycle's autopay posts and while the next cycle accrues. A card credit balance counts as $0, never as money available to transfer. A card account whose balance is unavailable is a close exception (REQ-037).
+
+**REQ-034b:** **Remittance ACH fees** = $2.50 × the number of remittance ACHs whose fee has not yet posted. The count is deterministic, because a single ACH is capped at $100,000:
+
+- each ACH already sent since the last fee debit posted, plus
+- `ceil(remaining ÷ 100,000)` for each non-void statement not yet fully settled (§7.7), where `remaining` is its remittance total less the debits already matched to it, plus
+- `ceil(share ÷ 100,000)` for the client's share of trust inflows not yet on any statement (REQ-035), when that share is positive.
+
+Chase bills the month's ACH fees as one debit (`STANDARD ACH PMNTS INITIAL FEE`, with `QTY = n` when n > 1) on the first business day of the next month. That debit pays down this line, and does not raise a close exception (REQ-037). The line shows the count and the rate (e.g. `2 × $2.50`). The unbilled share can only grow by new inflows, which bring in far more than any extra fee, so the estimate never leaves the floor short. The rate is editable in business settings beside the floor.
 
 **REQ-035:** **Client funds held** = Σ remittance totals of non-void statements not yet settled (§7.7) + the client's share of trust inflows not yet on any statement. That share is computed with the REQ-015 rule: `round(Σ payout × (1 − rate))`, minus any agreed billable charges not yet on a statement.
 
@@ -211,7 +220,7 @@ Every line links to the transactions or statements behind it.
 - pending transactions in the trust account
 - a sync older than 24 hours
 - a statement with an unresolved settlement variance
-- a debit from the trust account that is not a remittance, a transfer between OoT's own accounts, or a payment to a `card` account (an operating expense paid directly from checking; see D1)
+- a debit from the trust account that is not a remittance, a transfer between OoT's own accounts, a payment to a `card` account, or the bank's remittance ACH fee (REQ-034b) — that is, an operating expense paid directly from checking (see D1). A `MONTHLY SERVICE FEE` debit is deliberately **not** exempt: it means the floor was breached
 - a `card` account whose balance is unavailable at the last sync (REQ-034a)
 
 **REQ-038:** The worksheet is derived on the fly and never stored. When the owner records a transfer, the next sync shows the debit and the worksheet recomputes.
@@ -243,7 +252,7 @@ Any difference is shown as *Unexplained* and is itself a close exception.
 | Bank fees | −20.00 |
 | **Closing surplus** | **9,951.32** |
 
-The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,951.32. The $1,877.13 card balance was payable from checking (D1 as amended), so the safe transfer that day was 9,951.32 − 1,877.13 − 2,000.00 = **$6,074.19**. This is the REQ-034 golden figure: with the card line in the worksheet, it must reproduce $6,074.19 for the 2026-11-06 sync.
+The worksheet check: trust balance 116,446.50 − client funds 106,495.18 = 9,951.32. The $1,877.13 card balance was payable from checking (D1 as amended). Statement #73 ($106,495.18) was still unsettled, so it needed two ACHs (paid 2026-11-06 $100,000.00 and 2026-11-09 $6,495.18), and their $5.00 fee had not posted (REQ-034b). The safe transfer that day was 9,951.32 − 1,877.13 − 5.00 − 2,000.00 = **$6,069.19**. This is the REQ-034 golden figure: the worksheet must reproduce $6,069.19 for the 2026-11-06 sync.
 
 ### 7.7 Statement Settlement
 
@@ -297,5 +306,5 @@ Amends D3 and REQ-018. Built before the rest of v1.1 so the November 2026 statem
 ### 7.11 Open Questions
 
 - **Close anchor.** Proposed: 2026-09-08 (the REQ-040 fixture) rather than statement #68, since owner draws before then are not yet categorized.
-- **Floor.** Should it be a flat $2,000, or $2,000 plus the next ACH fee ($2.50 per ACH, $5.00 when a remittance over $100,000 is split)? Proposed: flat, editable.
+- ~~**Floor.** Should it be a flat $2,000, or $2,000 plus the next ACH fee?~~ **Resolved 2026-12-03:** the floor stays a flat, editable $2,000 (D2), and unposted remittance ACH fees are their own worksheet line (REQ-034b). The ACH split is deterministic (a $100,000 cap per ACH), so the fee is exact rather than a buffer.
 - **Settlement match proposal.** Proposed: exact amount within 5 business days after `createdAt`, combining up to two debits; anything else is matched by hand.
