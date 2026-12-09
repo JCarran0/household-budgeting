@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### [7.18.3](https://github.com/JCarran0/household-budgeting/compare/v7.18.2...v7.18.3) (2026-12-09)
+
+
+### Documentation
+
+* **business-workspace:** resolve close anchor and settlement matching; plan v1.1 phases 10-15 ([eb60228](https://github.com/JCarran0/household-budgeting/commit/eb602283e0466954376b4bab0869d39fc646c8e9))
+
 ### [7.18.2](https://github.com/JCarran0/household-budgeting/compare/v7.18.1...v7.18.2) (2026-12-07)
 
 
