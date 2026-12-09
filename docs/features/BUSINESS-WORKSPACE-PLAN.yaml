@@ -2,8 +2,8 @@
 # Business Workspace — Implementation Plan
 # =============================================================================
 # BRD: docs/features/BUSINESS-WORKSPACE-BRD.md
-# Status: Shipped (847dca4…7a1a063, 2026-06-06; in production use since)
-# Last Updated: 2026-10-15
+# Status: v1.0 shipped (847dca4…7a1a063, 2026-06-06); §7.9 shipped a958f5b; v1.1 (§7) planned — phases 10–15
+# Last Updated: 2026-12-08
 # =============================================================================
 
 overview:
@@ -953,3 +953,291 @@ notes:
     - Multi-client sub-ledgers — single optional clientId tag seam only
     - Manual transactions, revenue-sweep redesign, tax/accountant export —
       Phase 2 of the product, specced separately
+
+# =============================================================================
+# v1.1 — MONTH-END CLOSE & SAFE-TO-TRANSFER (BRD §7)
+# =============================================================================
+# Written 2026-12-08. §7.9 (marketing allowance) already shipped in a958f5b and
+# is not repeated here. All §7.11 questions are resolved in the BRD.
+#
+# Ordering principle: the worksheet is the payoff, but REQ-035 ("client funds
+# held") needs to know which statements are already paid, so settlement comes
+# before it. Statement-correctness fixes (phase 15) are independent and can be
+# pulled forward whenever a statement is about to be generated.
+#
+# Facts from the bank history that shape the tasks (local sync, 2026-12-08):
+#   - Transfers to savings and card payments are BOTH filed as CUSTOM_TRANSFER
+#     on checking. Nothing on the transaction says which is which.
+#   - The card account (…9695) shows each payment as a credit of the same
+#     amount within a few days; savings (…6771) shows each transfer the same way.
+#   - Remittance ACHs: #73 = $100,000.00 (11-06) + $6,495.18 (11-09).
+#     #70 and #71 were paid at the royalty subtotal, $19 over (D4 variances).
+#   - #68 was created 2026-06-10 but paid 2026-06-05, so the automatic match
+#     rule (after createdAt) cannot match it; it is matched by hand once.
+#   - ACH fees post as "STANDARD ACH PMNTS INITIAL FEE [QTY = n]" on the first
+#     business day of the following month, filed under BIZ_OVERHEAD.
+#   - StatementCharge carries no source transaction ids (only marketing does),
+#     so "billable charges not yet on a statement" needs provenance (13.2).
+
+v1_1_key_files:
+  close_calc: shared/utils/trustWorksheet.ts                    # new — pure worksheet + bridge + ACH-fee math
+  settlement_match: shared/utils/settlementMatching.ts          # new — pure match proposer
+  settlement_service: backend/src/services/statementSettlementService.ts   # new — statement_settlements_{familyId}, append-only
+  close_service: backend/src/services/businessCloseService.ts   # new — loads accounts/txns/statements/settings, calls close_calc
+  close_routes: backend/src/routes/businessClose.ts             # new — GET /business/close, settlement endpoints
+  validators: backend/src/validators/businessCloseValidators.ts # new — Zod schemas (see CLAUDE.md import-cycle note)
+  settings_service: backend/src/services/businessSettingsService.ts   # account roles, floor, ACH rate, close anchor
+  category_templates: backend/src/constants/categoryTemplates.ts
+  statement_service: backend/src/services/statementService.ts   # void, cut-off grouping, blocking checks (303 LOC today)
+  page: frontend/src/pages/BusinessStatements.tsx               # new "Month-End Close" tab
+  close_ui: frontend/src/components/business/MonthEndClose/     # new — worksheet, exceptions, bridge, settlement panels
+
+phase_10_roles_and_settings:
+  status: not_started
+  brd: [REQ-032, REQ-033, D2, §7.11]
+  description: |
+    The configuration everything else reads. No money math yet.
+  tasks:
+    - id: "10.1"
+      task: Business settings — close configuration
+      details: |
+        Extend BusinessSettings with an optional `close` block:
+          accountRoles: { [accountId]: 'trust' | 'operating' | 'card' }
+          cardPaidFrom: { [cardAccountId]: accountId }   # default: the trust account (D1)
+          floor: number                                  # default 2000 (D2)
+          achFeeRate: number                             # default 2.50 (REQ-034b)
+          anchor: { date: 'YYYY-MM-DD', surplus: number }  # default 2026-09-08 / 1020.00
+        Same tri-state save as `marketing` (omitted = keep, null = off).
+        Zod: exactly one `trust`; every id must be an account in this family;
+        a card's payer must be a non-card account. Types in shared/types.
+      tests: tri-state save; rejects two trust accounts; rejects unknown ids.
+
+    - id: "10.2"
+      task: Settings UI — account roles, floor, ACH rate, close anchor
+      details: |
+        New section in Statement Settings (StatementHeaderConfigForm is
+        already large; put it in a sibling component). Role select per linked
+        account, "Paid from" select for cards, money inputs for floor, ACH fee
+        and anchor surplus, date input for anchor date.
+
+    - id: "10.3"
+      task: Category seed + one-shot migration (REQ-032 remainder)
+      details: |
+        Add reserved roots BIZ_OWNER_DRAW, BIZ_OWNER_CONTRIBUTION and an
+        Overhead child "Research & Software". They must NOT become
+        STATEMENT_ROLES that the generator acts on: add them to the reserved
+        set for protection only, and add a test that statements are
+        unchanged by their presence. Migration script mirrors
+        add-marketing-category.ts (audit-first, --apply, never writes
+        transactions, skips Marketing which already exists).
+      handoff: Owner categorizes the $150 owner contribution and any draws
+        since 2026-09-08 in the app afterwards.
+
+phase_11_settlement:
+  status: not_started
+  brd: [REQ-041, REQ-042, REQ-043, D4, §7.11]
+  description: |
+    Which statements are paid. Required by REQ-035 and REQ-034b.
+  tasks:
+    - id: "11.1"
+      task: Match proposer (pure) — shared/utils/settlementMatching.ts
+      details: |
+        Input: statements, BIZ_REMITTANCE debits on the trust account,
+        existing settlements. For each unsettled non-void statement, propose
+        one debit or two debits (not already settled to anything) summing to
+        remittanceTotal exactly, posted 0–5 weekdays after createdAt's date.
+        Ambiguous (more than one candidate set) → no proposal; hand match.
+      tests: |
+        #73 proposes the 100,000.00 + 6,495.18 pair; #72 the single 81,571.10;
+        #70/#71 propose nothing (paid $19 over); #68 proposes nothing
+        (paid before createdAt); a debit already used is never reused.
+
+    - id: "11.2"
+      task: Settlement store + service
+      details: |
+        statement_settlements_{familyId}: append-only records
+          { id, statementId, transactionIds[], kind: 'paid' | 'variance_accepted',
+            note?, confirmedAt, confirmedBy }
+        and { kind: 'unmatch', settlementId } to reverse a mistake (append,
+        never edit). Status per statement derived: open | paid | variance.
+        variance = matched debits ≠ remittanceTotal and not accepted.
+        A transaction may back at most one live settlement (family lock).
+        Statement record is never written (REQ-025).
+
+    - id: "11.3"
+      task: Routes + UI
+      details: |
+        GET  /business/settlements            → statuses + proposals
+        POST /business/settlements            → confirm (statementId, transactionIds, note?)
+        POST /business/settlements/:id/unmatch
+        History table gains a Settlement column (Open / Paid 11-09 / Variance).
+        A confirm dialog shows the proposal; hand match lists unused
+        remittance debits. Variance requires a note to accept (D4).
+
+    - id: "11.4"
+      task: Backfill (data operation, not code)
+      details: |
+        After deploy: confirm #69, #72, #73 from proposals; hand-match #68
+        (2026-06-05 $91,813.22); match #70 (08-05 $72,400.97) and #71
+        (09-08 $95,129.65) and accept each $19 variance with the D4 note.
+        #74 settles when its ACH posts.
+
+phase_12_worksheet:
+  status: not_started
+  brd: [REQ-034, REQ-034a, REQ-034b, REQ-035, REQ-036, REQ-037, REQ-038]
+  description: |
+    The safe-to-transfer figure. Derived on every request, never stored.
+  tasks:
+    - id: "12.1"
+      task: Pure calculation — shared/utils/trustWorksheet.ts
+      details: |
+        computeWorksheet(input) → lines + exceptions + result.
+          trustBalance   = min(available, current) when both, else whichever exists
+          clientFunds    = Σ unsettled remaining of non-void statements
+                         + round(Σ unbilled payouts × (1 − rate))
+                         − unbilled agreed charges (billables + marketing over
+                           allowance for completed months not on a statement)
+          cardOwed       = Σ max(0, current) of card accounts paid from trust
+          achFees        = rate × (ACHs sent since the last fee debit
+                           + Σ ceil(remaining / 100000) per unsettled statement
+                           + ceil(unbilled share / 100000) when > 0)
+          result         = trust − clientFunds − cardOwed − achFees − floor
+          result < 0     → { shortfall } (REQ-036), never "0 available"
+        Reuse businessStatementCalc's commission rounding; do not duplicate it.
+      tests: |
+        GOLDEN (REQ-040): 2026-11-06 inputs → trust 116,446.50, client funds
+        106,495.18, card 1,877.13, ACH 2 × 2.50, floor 2,000 → 6,069.19.
+        Shortfall case. Card credit balance counts 0. Balance-unavailable card
+        → exception. ACH count crosses 100,000 boundary exactly.
+
+    - id: "12.2"
+      task: Classify trust-account debits
+      details: |
+        Needed by both REQ-037 and the bridge. A CUSTOM_TRANSFER debit on the
+        trust account is a card payment when a `card` account has a credit of
+        the same amount within ±5 days, a transfer to operating when the
+        `operating` account has one; each counterpart is used once. Neither →
+        exception ("transfer with no matching account"). ACH-fee debits are
+        recognised by descriptor (STANDARD ACH PMNTS INITIAL FEE, QTY = n)
+        and exempt; MONTHLY SERVICE FEE is never exempt.
+      tests: |
+        Every 2026-09..11 checking debit in the sync classifies with no
+        exception except the uncategorized 2026-09-30 service fee.
+
+    - id: "12.3"
+      task: Close exceptions (REQ-037)
+      details: |
+        One function per bullet in REQ-037, each returning rows that link to
+        the transaction or statement. Any exception → result labelled
+        provisional. Window starts at the close anchor date.
+
+    - id: "12.4"
+      task: Service + route — GET /business/close
+      details: |
+        businessCloseService loads accounts, active transactions
+        (transactionReader), statements, settlements, settings; returns the
+        worksheet. 409-style "not configured" payload until a trust account is
+        designated (REQ-033). Business workspace only.
+
+    - id: "12.5"
+      task: UI — "Month-End Close" tab
+      details: |
+        Worksheet lines as in REQ-034 with each line expandable to its
+        sources; ACH line shows "n × $2.50"; shortfall shown as an error
+        alert; exceptions list above the figure; "Provisional" badge; last
+        sync time. No transfer button (§7.10: the app never moves money).
+
+phase_13_bridge:
+  status: not_started
+  brd: [REQ-039, REQ-040]
+  tasks:
+    - id: "13.1"
+      task: Bridge calculation (in trustWorksheet.ts)
+      details: |
+        From anchor: opening surplus + Σ(payout − royaltySubtotal) per
+        statement (NOT sumCommissions) + commission on unbilled inflows +
+        charges recovered + owner contributions − other trust debits by kind
+        (card payments, fees, transfers out, draws) = closing surplus.
+        Must equal trust balance − client funds; difference → Unexplained,
+        itself an exception.
+        Note: BRD's formula omits commission on not-yet-billed inflows; it is
+        zero in the fixture but needed whenever the close runs mid-month.
+        Raise as a BRD amendment when this task starts.
+      tests: GOLDEN REQ-040 table, line by line, closing 9,951.32.
+
+    - id: "13.2"
+      task: Charge provenance on new statements
+      details: |
+        Add optional `transactionIds` to StatementCharge (as marketing has).
+        Legacy statements: a billable dated on or before the latest earlier
+        statement's period end counts as billed. Needed for REQ-035's
+        "agreed billable charges not yet on a statement".
+
+    - id: "13.3"
+      task: Bridge UI beside the worksheet
+
+phase_14_statement_correctness:
+  status: not_started
+  brd: [REQ-013 amended, REQ-016 amended, REQ-016a, REQ-025 amended]
+  description: |
+    Independent of phases 10–13. Pull 14.1 forward if a billable with no
+    sub-type exists before the next statement is generated.
+  tasks:
+    - id: "14.1"
+      task: Blocking checks (REQ-016, REQ-016a)
+      details: |
+        Generation refuses (422, naming the transaction) when a transaction
+        is under BIZ_BILLABLE with no sub-type, or a debit is in the
+        trust-inflow category. Billables become signed.
+
+    - id: "14.2"
+      task: Void replaces delete (REQ-025)
+      details: |
+        `voidedAt`, `voidReason` on the statement (the only permitted write
+        to an issued statement). Void releases its deposits and its
+        marketing month. Remove DELETE route and UI. A voided statement
+        cannot be voided once it has a live settlement.
+
+    - id: "14.3"
+      task: Cut-off grouping (REQ-013)
+      details: |
+        Include every trust inflow dated ≤ cut-off and not on any non-void
+        statement; at-most-one enforced under the statements lock.
+        periodMonth becomes an editable label, defaulting to the earliest
+        included deposit's month, moved back one if on days 1–5.
+        Marketing stays calendar-month (§7.9 interactions).
+      tests: replay the bank history and reproduce every legacy grouping
+        (#68–#74), including the 2026-01-02 straggler and 03-02/03-30 split.
+
+phase_15_validation:
+  status: not_started
+  tasks:
+    - id: "15.1"
+      task: Real-data check against the live sync
+      details: |
+        Worksheet figure vs. a hand calculation from the Chase screens on the
+        same day; bridge Unexplained = 0.00. Record the result in the BRD.
+    - id: "15.2"
+      task: Docs — CLAUDE.md decision row; mark §7 shipped in the BRD
+
+v1_1_slices:
+  note: Each slice is a commit set pushed to main; the workspace is live, so
+    each must be complete on its own.
+  sequence:
+    - slice: A
+      phases: [10]
+      visible: Settings section only
+    - slice: B
+      phases: [11]
+      visible: Settlement column + confirm flow; then backfill (11.4)
+    - slice: C
+      phases: [12]
+      visible: Month-End Close tab
+    - slice: D
+      phases: [13]
+    - slice: E
+      phases: [14]
+      note: Any time; 14.2 removes delete, so ship it after the marketing
+        re-generation workflow is no longer needed for November
+    - slice: F
+      phases: [15]

@@ -2,7 +2,7 @@
 
 **Status:** v1 shipped; v1.1 (§7 Month-End Close & Safe-to-Transfer) Draft, except §7.9 Marketing Allowance (built ahead, 2026-12-01)
 **Author:** Jared Carrano
-**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9) · 2026-12-02 (D1 amended: card paid from checking) · 2026-12-03 (REQ-034b remittance ACH fees)
+**Date:** 2026-06-05 (v1.0) · 2026-11-09 (v1.1) · 2026-12-01 (v1.2, §7.9) · 2026-12-02 (D1 amended: card paid from checking) · 2026-12-03 (REQ-034b remittance ACH fees) · 2026-12-08 (§7.11 resolved)
 **Version:** 1.2
 
 ---
@@ -305,6 +305,6 @@ Amends D3 and REQ-018. Built before the rest of v1.1 so the November 2026 statem
 
 ### 7.11 Open Questions
 
-- **Close anchor.** Proposed: 2026-09-08 (the REQ-040 fixture) rather than statement #68, since owner draws before then are not yet categorized.
+- ~~**Close anchor.**~~ **Resolved 2026-12-08:** the anchor is 2026-09-08 with an opening surplus of $1,020.00 (the REQ-040 fixture), not statement #68, because owner draws before then are not categorized. It is stored in business settings and editable.
 - ~~**Floor.** Should it be a flat $2,000, or $2,000 plus the next ACH fee?~~ **Resolved 2026-12-03:** the floor stays a flat, editable $2,000 (D2), and unposted remittance ACH fees are their own worksheet line (REQ-034b). The ACH split is deterministic (a $100,000 cap per ACH), so the fee is exact rather than a buffer.
-- **Settlement match proposal.** Proposed: exact amount within 5 business days after `createdAt`, combining up to two debits; anything else is matched by hand.
+- ~~**Settlement match proposal.**~~ **Resolved 2026-12-08:** the app proposes a match when one `Client Remittance` debit, or two, sum to the statement's remittance total exactly and post within 5 business days (weekdays) after the statement's `createdAt`. Anything else, including a variance such as #70/#71, is matched by hand. A proposal is never stored until the owner confirms it (REQ-041).
